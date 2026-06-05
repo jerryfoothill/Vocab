@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <title>单词背诵 - 艾宾浩斯记忆法</title>
   <link rel="stylesheet" href="style.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
 <body>
   <div id="app">
@@ -44,6 +43,12 @@
           <div id="portion-preview" class="portion-preview hidden"></div>
 
           <button id="btn-import" class="btn btn-primary btn-block" disabled>开始背诵</button>
+        </div>
+
+        <!-- Previously uploaded files -->
+        <div id="file-history" class="card hidden">
+          <h2>已上传的文件</h2>
+          <div id="file-list"></div>
         </div>
       </div>
     </div>

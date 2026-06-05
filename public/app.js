@@ -26,23 +26,37 @@
   const STORAGE_KEY = 'vocab_ebbinghaus_v1';
 
   // ========== State ==========
-  let state = loadState();
+  var state = loadLocalState();
 
   // ========== DOM References ==========
   const $ = (id) => document.getElementById(id);
 
   // ========== Storage ==========
+  var _saveServerTimer = null;
+
   function saveState() {
+    // Immediate localStorage save
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
-      console.error('Save failed:', e);
+      console.error('Local save failed:', e);
     }
+    // Debounced server save (at most once per second)
+    if (_saveServerTimer) clearTimeout(_saveServerTimer);
+    _saveServerTimer = setTimeout(function () {
+      fetch('/api/state', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state)
+      }).catch(function (e) {
+        console.error('Server save failed:', e);
+      });
+    }, 1000);
   }
 
-  function loadState() {
+  function loadLocalState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      var raw = localStorage.getItem(STORAGE_KEY);
       if (raw) return JSON.parse(raw);
     } catch (e) {
       console.error('Load failed:', e);
@@ -742,6 +756,12 @@
     if (!confirm('确定要重置所有数据吗？此操作不可撤销。')) return;
     localStorage.removeItem(STORAGE_KEY);
     state = createEmptyState();
+    // Also clear server state
+    fetch('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state)
+    }).catch(function () {});
     parsedWords = [];
     $('word-input').value = '';
     $('file-name').textContent = '';
@@ -773,129 +793,83 @@
   };
 
   // ========== File Reading ==========
-  function isDocxFile(file) {
-    var name = file.name.toLowerCase();
-    return name.endsWith('.docx') || name.endsWith('.doc');
-  }
-
-  // Extract text from a docx XML element (all <w:t> descendants)
-  function getXmlElementText(el, ns) {
-    var texts = el.getElementsByTagNameNS(ns, 't');
-    var result = '';
-    for (var i = 0; i < texts.length; i++) {
-      result += texts[i].textContent;
-    }
-    return result.trim();
-  }
-
-  // Check if a table row looks like a header (exact match on column values)
-  function isHeaderRow(col1, col2) {
-    var w = col1.toLowerCase().trim();
-    var enHeaders = ['english', 'word', 'words', 'vocabulary', 'term', 'spelling'];
-    for (var i = 0; i < enHeaders.length; i++) {
-      if (w === enHeaders[i]) return true;
-    }
-    var d = col2.trim();
-    var zhHeaders = ['中文翻译', '中文释义', '释义', '翻译', '中文', '定义', 'definition', 'translation', 'meaning'];
-    for (var j = 0; j < zhHeaders.length; j++) {
-      if (d === zhHeaders[j]) return true;
-    }
-    return false;
-  }
-
-  // Parse a .docx file (ZIP of XML) and extract words from tables or paragraphs
-  function parseDocxArrayBuffer(arrayBuffer) {
-    if (typeof JSZip === 'undefined') {
-      return Promise.reject(new Error('JSZip 未加载，请检查网络连接。'));
-    }
-    return JSZip.loadAsync(arrayBuffer).then(function (zip) {
-      var docFile = zip.file('word/document.xml');
-      if (!docFile) throw new Error('无效的 docx 文件');
-      return docFile.async('string');
-    }).then(function (xmlStr) {
-      var parser = new DOMParser();
-      var xmlDoc = parser.parseFromString(xmlStr, 'application/xml');
-      var ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-      var words = [];
-
-      // Try extracting from tables first
-      var tables = xmlDoc.getElementsByTagNameNS(ns, 'tbl');
-      for (var t = 0; t < tables.length; t++) {
-        var trs = tables[t].getElementsByTagNameNS(ns, 'tr');
-        for (var r = 0; r < trs.length; r++) {
-          // Get direct <w:tc> children of this row
-          var cells = [];
-          var children = trs[r].childNodes;
-          for (var c = 0; c < children.length; c++) {
-            if (children[c].localName === 'tc') {
-              cells.push(getXmlElementText(children[c], ns));
-            }
-          }
-          if (cells.length >= 2 && cells[0] && cells[1]) {
-            if (isHeaderRow(cells[0], cells[1])) continue;
-            if (cells.length >= 3) {
-              words.push({ word: cells[0], phonetic: cells[1], definition: cells[2] });
-            } else {
-              words.push({ word: cells[0], phonetic: '', definition: cells[1] });
-            }
-          }
-        }
-      }
-
-      // Fallback: extract paragraph text and parse as plain text
-      if (words.length === 0) {
-        var body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
-        if (body) {
-          var paras = body.getElementsByTagNameNS(ns, 'p');
-          var lines = [];
-          for (var p = 0; p < paras.length; p++) {
-            var txt = getXmlElementText(paras[p], ns);
-            if (txt) lines.push(txt);
-          }
-          words = parseWords(lines.join('\n'));
-        }
-      }
-
-      return words;
-    });
-  }
-
   function readFileAndLoad(file) {
     $('file-name').textContent = file.name;
 
-    if (isDocxFile(file)) {
-      var reader = new FileReader();
-      reader.onload = function (ev) {
-        parseDocxArrayBuffer(ev.target.result)
-          .then(function (words) {
-            if (words.length > 0) {
-              parsedWords = words;
-              // Show in textarea as preview
-              $('word-input').value = words.map(function (w) {
-                var line = w.word;
-                if (w.phonetic) line += ' | ' + w.phonetic;
-                if (w.definition) line += ' | ' + w.definition;
-                return line;
-              }).join('\n');
-              updateParseInfo();
-            } else {
-              alert('未能从文档中识别到单词，请检查文件格式。');
-            }
-          })
-          .catch(function (err) {
-            alert('Word 文档解析失败：' + err.message);
-          });
-      };
-      reader.readAsArrayBuffer(file);
-    } else {
-      var reader2 = new FileReader();
-      reader2.onload = function (ev) {
-        $('word-input').value = ev.target.result;
-        handleWordInput();
-      };
-      reader2.readAsText(file);
-    }
+    // Upload file to server for parsing and storage
+    var formData = new FormData();
+    formData.append('file', file);
+
+    fetch('/api/upload', { method: 'POST', body: formData })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        if (data.words && data.words.length > 0) {
+          parsedWords = data.words;
+          $('word-input').value = data.words.map(function (w) {
+            var line = w.word;
+            if (w.phonetic) line += ' | ' + w.phonetic;
+            if (w.definition) line += ' | ' + w.definition;
+            return line;
+          }).join('\n');
+          updateParseInfo();
+          loadFileHistory(); // refresh file list
+        } else {
+          alert('未能从文档中识别到单词，请检查文件格式。');
+        }
+      })
+      .catch(function (err) {
+        alert('文件上传失败：' + err.message);
+      });
   }
+
+  // Load file history from server
+  function loadFileHistory() {
+    fetch('/api/files')
+      .then(function (r) { return r.json(); })
+      .then(function (files) {
+        if (!files || files.length === 0) {
+          $('file-history').classList.add('hidden');
+          return;
+        }
+        $('file-history').classList.remove('hidden');
+        $('file-list').innerHTML = files.map(function (f) {
+          var date = new Date(f.uploadDate);
+          var dateStr = date.getFullYear() + '/' + (date.getMonth() + 1) + '/' + date.getDate();
+          return '<div class="file-item">' +
+            '<div class="file-info">' +
+              '<span class="file-item-name">' + f.originalName + '</span>' +
+              '<span class="file-item-meta">' + f.wordCount + ' 个单词 · ' + dateStr + '</span>' +
+            '</div>' +
+            '<button class="btn btn-sm btn-primary" onclick="window._loadFile(\'' + f.id + '\')">导入</button>' +
+          '</div>';
+        }).join('');
+      })
+      .catch(function () {
+        $('file-history').classList.add('hidden');
+      });
+  }
+
+  // Load words from a previously uploaded file
+  window._loadFile = function (fileId) {
+    fetch('/api/files/' + fileId + '/words')
+      .then(function (r) { return r.json(); })
+      .then(function (words) {
+        if (words && words.length > 0) {
+          parsedWords = words;
+          $('word-input').value = words.map(function (w) {
+            var line = w.word;
+            if (w.phonetic) line += ' | ' + w.phonetic;
+            if (w.definition) line += ' | ' + w.definition;
+            return line;
+          }).join('\n');
+          updateParseInfo();
+        }
+      })
+      .catch(function (err) {
+        alert('加载失败：' + err.message);
+      });
+  };
 
   // ========== Event Binding ==========
   function bindEvents() {
@@ -1019,9 +993,7 @@
   }
 
   // ========== Initialization ==========
-  function init() {
-    bindEvents();
-
+  function showInitialView() {
     if (state.words.length > 0 && state.portions.length > 0) {
       if (state.session) {
         showView('session');
@@ -1030,7 +1002,27 @@
       }
     } else {
       showView('setup');
+      loadFileHistory();
     }
+  }
+
+  function init() {
+    bindEvents();
+
+    // Try to sync state from server (server is the source of truth)
+    fetch('/api/state')
+      .then(function (r) { return r.json(); })
+      .then(function (serverState) {
+        if (serverState && serverState.words && serverState.words.length > 0) {
+          state = serverState;
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+        }
+        showInitialView();
+      })
+      .catch(function () {
+        // Server unavailable, use localStorage
+        showInitialView();
+      });
   }
 
   init();
