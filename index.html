@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>单词背诵 - 艾宾浩斯记忆法</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+  <div id="app">
+
+    <!-- ===== Setup View ===== -->
+    <div id="view-setup" class="view active">
+      <div class="container">
+        <header class="app-header">
+          <h1>单词背诵</h1>
+          <p class="subtitle">基于艾宾浩斯遗忘曲线的科学记忆法</p>
+        </header>
+
+        <div class="card">
+          <h2>导入单词</h2>
+          <p class="hint">支持 .txt / .csv / .docx 文件<br>每行一个单词，字段间用 Tab 或 | 分隔<br>格式：单词 | 音标 | 释义</p>
+
+          <div class="upload-area" id="upload-area">
+            <input type="file" id="file-input" accept=".txt,.csv,.tsv,.doc,.docx">
+            <p class="upload-text">点击选择文件或拖拽到此处</p>
+            <p class="upload-name" id="file-name"></p>
+          </div>
+
+          <div class="separator"><span>或</span></div>
+
+          <textarea id="word-input" rows="5" placeholder="直接粘贴单词列表&#10;例如：&#10;apple | /ˈæp.l/ | n. 苹果&#10;banana | /bəˈnænə/ | n. 香蕉"></textarea>
+
+          <div id="parse-info" class="parse-info hidden">
+            已识别 <strong id="word-count-display">0</strong> 个单词
+          </div>
+
+          <div class="form-group" style="margin: 16px 0;">
+            <label for="portion-count">份数（天数）</label>
+            <input type="number" id="portion-count" value="10" min="1" max="200">
+          </div>
+
+          <div id="portion-preview" class="portion-preview hidden"></div>
+
+          <button id="btn-import" class="btn btn-primary btn-block" disabled>开始背诵</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Dashboard View ===== -->
+    <div id="view-dashboard" class="view">
+      <div class="container">
+        <header class="app-header">
+          <h1>单词背诵</h1>
+          <p class="subtitle" id="today-date"></p>
+        </header>
+
+        <div id="stats-bar" class="stats-bar"></div>
+
+        <!-- Resume Section -->
+        <div id="resume-section" class="card task-card highlight hidden">
+          <div class="task-header">
+            <span class="task-badge badge-resume">继续</span>
+            <span id="resume-title" class="task-title"></span>
+          </div>
+          <p id="resume-desc" class="task-desc"></p>
+          <button id="btn-resume" class="btn btn-primary btn-block">继续学习</button>
+        </div>
+
+        <!-- Today's Learning -->
+        <section id="learn-section" class="hidden">
+          <h2 class="section-title">今日学习</h2>
+          <div id="learn-cards"></div>
+        </section>
+
+        <!-- Due Reviews -->
+        <section id="review-section" class="hidden">
+          <h2 class="section-title">待复习</h2>
+          <div id="review-cards"></div>
+        </section>
+
+        <!-- Upcoming -->
+        <section id="upcoming-section" class="hidden">
+          <h2 class="section-title">即将到来</h2>
+          <div id="upcoming-list" class="upcoming-list"></div>
+        </section>
+
+        <!-- All Complete -->
+        <div id="all-complete" class="card congrats hidden">
+          <div class="congrats-icon">&#10003;</div>
+          <h2>全部完成！</h2>
+          <p>所有单词已完成全部9个复习周期</p>
+        </div>
+
+        <div class="dashboard-footer">
+          <button id="btn-reset" class="btn btn-text btn-danger">重置所有数据</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Session View ===== -->
+    <div id="view-session" class="view">
+      <div class="session-container">
+        <!-- Header -->
+        <div class="session-header">
+          <button id="btn-back" class="btn btn-icon" title="返回">&larr;</button>
+          <div class="session-info">
+            <div id="session-title" class="session-title"></div>
+            <div id="session-step" class="session-step"></div>
+          </div>
+          <div id="session-count" class="session-count"></div>
+        </div>
+
+        <div class="progress-bar">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+
+        <!-- Step Transition -->
+        <div id="step-transition" class="card step-transition hidden">
+          <div class="transition-icon">&#10003;</div>
+          <h2 id="step-complete-text"></h2>
+          <p id="step-next-text" class="step-next-hint"></p>
+          <button id="btn-continue" class="btn btn-primary btn-block">继续</button>
+        </div>
+
+        <!-- Word Card -->
+        <div id="word-card" class="word-card hidden">
+          <div class="word-content">
+            <div id="word-text" class="word-text"></div>
+            <div id="word-phonetic" class="word-phonetic"></div>
+            <div id="word-definition-area" class="word-definition-area">
+              <div id="definition-mask" class="definition-mask">点击显示释义</div>
+              <div id="definition-text" class="definition-text hidden"></div>
+            </div>
+          </div>
+          <div class="word-actions">
+            <button id="btn-mark" class="btn btn-mark">标记复习</button>
+            <button id="btn-end-group" class="btn btn-end-group hidden">结束本组</button>
+            <button id="btn-next" class="btn btn-primary btn-next">下一个</button>
+          </div>
+        </div>
+
+        <!-- Session Complete -->
+        <div id="session-complete" class="card session-complete-card hidden">
+          <div class="complete-icon">&#10003;</div>
+          <h2 id="complete-title">任务完成！</h2>
+          <p id="complete-message"></p>
+          <button id="btn-to-dashboard" class="btn btn-primary btn-block">返回首页</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
